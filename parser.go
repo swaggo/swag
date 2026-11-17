@@ -169,7 +169,7 @@ type Parser struct {
 	fieldParserFactory FieldParserFactory
 
 	// Overrides allows global replacements of types. A blank replacement will be skipped.
-	Overrides map[string]string
+	Overrides map[string]Override
 
 	// parseGoList whether swag use go list to parse dependency
 	parseGoList bool
@@ -195,6 +195,23 @@ type Parser struct {
 	// UseStructName Dont use those ugly full-path names when using dependency flag
 	UseStructName bool
 }
+
+// Override represents a type override with optional attributes.
+type Override struct {
+	// Type is the replacement type (e.g. "string", "number"). Empty means skip.
+	Type string
+	// Attrs holds key:value attributes (e.g. optional:true, nullable:true, format:date-time).
+	Attrs map[string]string
+}
+
+// IsOptional returns true if the override marks the field as optional.
+func (o Override) IsOptional() bool { return o.Attrs["optional"] == "true" }
+
+// IsNullable returns true if the override marks the field as nullable.
+func (o Override) IsNullable() bool { return o.Attrs["nullable"] == "true" }
+
+// Format returns the format attribute value, if any.
+func (o Override) Format() string { return o.Attrs["format"] }
 
 // FieldParserFactory create FieldParser.
 type FieldParserFactory func(ps *Parser, field *ast.Field) FieldParser
@@ -253,7 +270,7 @@ func New(options ...func(*Parser)) *Parser {
 		excludes:           make(map[string]struct{}),
 		tags:               make(map[string]struct{}),
 		fieldParserFactory: newTagBaseFieldParser,
-		Overrides:          make(map[string]string),
+		Overrides:          make(map[string]Override),
 	}
 
 	for _, option := range options {
@@ -366,12 +383,87 @@ func SetFieldParserFactory(factory FieldParserFactory) func(parser *Parser) {
 }
 
 // SetOverrides allows the use of user-defined global type overrides.
-func SetOverrides(overrides map[string]string) func(parser *Parser) {
+func SetOverrides(overrides map[string]Override) func(parser *Parser) {
 	return func(p *Parser) {
 		for k, v := range overrides {
 			p.Overrides[k] = v
 		}
 	}
+}
+
+// matchOverride tries exact match first, then placeholder patterns containing $T.
+func (parser *Parser) matchOverride(typeName string) *Override {
+	// 1. Exact match (highest priority)
+	if o, ok := parser.Overrides[typeName]; ok {
+		return &o
+	}
+
+	// 2. Placeholder match — find keys containing $T.
+	// Keys are tried from the most specific to the least specific one, so the
+	// result does not depend on the map iteration order.
+	var keys []string
+	for key := range parser.Overrides {
+		if strings.Contains(key, "$T") {
+			keys = append(keys, key)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if len(keys[i]) != len(keys[j]) {
+			return len(keys[i]) > len(keys[j])
+		}
+		return keys[i] < keys[j]
+	})
+
+	for _, key := range keys {
+		o := parser.Overrides[key]
+		parts := strings.SplitN(key, "$T", 2)
+		prefix, suffix := parts[0], parts[1]
+		if strings.HasPrefix(typeName, prefix) && strings.HasSuffix(typeName, suffix) {
+			captured := typeName[len(prefix) : len(typeName)-len(suffix)]
+			if captured == "" {
+				continue
+			}
+			resolved := Override{
+				Type:  strings.ReplaceAll(o.Type, "$T", captured),
+				Attrs: o.Attrs,
+			}
+			return &resolved
+		}
+	}
+
+	return nil
+}
+
+// getOverrideForType resolves an override for a type by trying the short name first, then the full path.
+func (parser *Parser) getOverrideForType(typeName string, file *ast.File) *Override {
+	if o := parser.matchOverride(typeName); o != nil {
+		return o
+	}
+	if typeSpecDef := parser.packages.FindTypeSpec(typeName, file); typeSpecDef != nil {
+		return parser.matchOverrideByFullPath(typeSpecDef, typeName)
+	}
+	return nil
+}
+
+// matchOverrideByFullPath resolves an override using the full path of a type.
+// A generic type is also matched by the full path of its declaration followed
+// by its type arguments, e.g. "github.com/foo/bar.Wrapper[string]".
+func (parser *Parser) matchOverrideByFullPath(typeSpecDef *TypeSpecDef, typeName string) *Override {
+	if o := parser.matchOverride(typeSpecDef.FullPath()); o != nil {
+		return o
+	}
+
+	idx := strings.Index(typeName, "[")
+	if idx <= 0 {
+		return nil
+	}
+
+	name := typeName[:idx]
+	if dot := strings.LastIndex(name, "."); dot >= 0 {
+		name = name[dot+1:]
+	}
+
+	return parser.matchOverride(typeSpecDef.PkgPath + "." + name + typeName[idx:])
 }
 
 // SetCollectionFormat set default collection format
@@ -1264,10 +1356,41 @@ func convertFromSpecificToPrimitive(typeName string) (string, error) {
 	return typeName, ErrFailedConvertPrimitiveType
 }
 
+// applyOverrideAttrs returns the schema with the nullable and format attributes of an override applied.
+// The given schema is never modified, since it may be shared with other fields.
+func applyOverrideAttrs(schema *spec.Schema, override *Override) *spec.Schema {
+	if schema == nil || override == nil || (!override.IsNullable() && override.Format() == "") {
+		return schema
+	}
+
+	newSchema := *schema
+	newSchema.Extensions = make(spec.Extensions, len(schema.Extensions)+1)
+	for k, v := range schema.Extensions {
+		newSchema.Extensions[k] = v
+	}
+
+	if override.IsNullable() {
+		newSchema.AddExtension("x-nullable", true)
+	}
+	if f := override.Format(); f != "" {
+		newSchema.Format = f
+	}
+
+	return &newSchema
+}
+
 func (parser *Parser) getTypeSchema(typeName string, file *ast.File, ref bool) (*spec.Schema, error) {
-	if override, ok := parser.Overrides[typeName]; ok {
-		parser.debug.Printf("Override detected for %s: using %s instead", typeName, override)
-		return parseObjectSchema(parser, override, file)
+	if override := parser.matchOverride(typeName); override != nil {
+		if override.Type == "" {
+			parser.debug.Printf("Override detected for %s: ignoring", typeName)
+			return nil, ErrSkippedField
+		}
+		parser.debug.Printf("Override detected for %s: using %s instead", typeName, override.Type)
+		schema, err := parseObjectSchema(parser, override.Type, file)
+		if err != nil {
+			return nil, err
+		}
+		return applyOverrideAttrs(schema, override), nil
 	}
 
 	if IsInterfaceLike(typeName) {
@@ -1287,24 +1410,39 @@ func (parser *Parser) getTypeSchema(typeName string, file *ast.File, ref bool) (
 		return nil, fmt.Errorf("cannot find type definition: %s", typeName)
 	}
 
-	if override, ok := parser.Overrides[typeSpecDef.FullPath()]; ok {
-		if override == "" {
+	override := parser.matchOverrideByFullPath(typeSpecDef, typeName)
+	if override != nil {
+		if override.Type == "" {
 			parser.debug.Printf("Override detected for %s: ignoring", typeSpecDef.FullPath())
-
 			return nil, ErrSkippedField
 		}
 
-		parser.debug.Printf("Override detected for %s: using %s instead", typeSpecDef.FullPath(), override)
+		parser.debug.Printf("Override detected for %s: using %s instead", typeSpecDef.FullPath(), override.Type)
 
-		separator := strings.LastIndex(override, ".")
+		separator := strings.LastIndex(override.Type, ".")
 		if separator == -1 {
 			// treat as a swaggertype tag
-			parts := strings.Split(override, ",")
-
-			return BuildCustomSchema(parts)
+			parts := strings.Split(override.Type, ",")
+			schema, err := BuildCustomSchema(parts)
+			if err != nil {
+				// not a swaggertype, e.g. a type captured by a $T placeholder
+				schema, err = parseObjectSchema(parser, override.Type, file)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return applyOverrideAttrs(schema, override), nil
 		}
 
-		typeSpecDef = parser.packages.findTypeSpec(override[0:separator], override[separator+1:])
+		typeSpecDef = parser.packages.findTypeSpec(override.Type[0:separator], override.Type[separator+1:])
+		if typeSpecDef == nil {
+			// not a full path, resolve it the same way as a type used in the file
+			schema, err := parseObjectSchema(parser, override.Type, file)
+			if err != nil {
+				return nil, err
+			}
+			return applyOverrideAttrs(schema, override), nil
+		}
 	}
 
 	parser.packages.CheckTypeSpec(typeSpecDef)
@@ -1316,7 +1454,7 @@ func (parser *Parser) getTypeSchema(typeName string, file *ast.File, ref bool) (
 		schema, err = parser.ParseDefinition(typeSpecDef)
 		if err != nil {
 			if err == ErrRecursiveParseStruct && ref {
-				return parser.getRefTypeSchema(typeSpecDef, schema), nil
+				return applyOverrideAttrs(parser.getRefTypeSchema(typeSpecDef, schema), override), nil
 			}
 			return nil, fmt.Errorf("%s: %w", typeName, err)
 		}
@@ -1324,14 +1462,14 @@ func (parser *Parser) getTypeSchema(typeName string, file *ast.File, ref bool) (
 
 	if ref {
 		if IsComplexSchema(schema.Schema) {
-			return parser.getRefTypeSchema(typeSpecDef, schema), nil
+			return applyOverrideAttrs(parser.getRefTypeSchema(typeSpecDef, schema), override), nil
 		}
 		// if it is a simple schema, just return a copy
 		newSchema := *schema.Schema
-		return &newSchema, nil
+		return applyOverrideAttrs(&newSchema, override), nil
 	}
 
-	return schema.Schema, nil
+	return applyOverrideAttrs(schema.Schema, override), nil
 }
 
 func (parser *Parser) getRefTypeSchema(typeSpecDef *TypeSpecDef, schema *Schema) *spec.Schema {
@@ -1698,10 +1836,19 @@ func (parser *Parser) parseStructField(file *ast.File, field *ast.Field) (map[st
 		return nil, nil, fmt.Errorf("%v: %w", fieldNames, err)
 	}
 
+	var override *Override
+
+	if typeName, err := getFieldType(file, field.Type, nil); err == nil {
+		override = parser.getOverrideForType(typeName, file)
+	}
+
+	overridden := false
+
 	if schema == nil {
 		typeName, err := getFieldType(file, field.Type, nil)
 		if err == nil {
 			// named type
+			overridden = override != nil
 			schema, err = parser.getTypeSchema(typeName, file, true)
 		} else {
 			// unnamed type
@@ -1718,6 +1865,12 @@ func (parser *Parser) parseStructField(file *ast.File, field *ast.Field) (map[st
 		return nil, nil, fmt.Errorf("%v: %w", fieldNames, err)
 	}
 
+	// the format of the field tag takes precedence, but the one from the override
+	// must not be lost when the tag does not define it.
+	if overridden && schema.Format == "" && len(schema.Type) > 0 && schema.Type[0] != ARRAY {
+		schema.Format = override.Format()
+	}
+
 	var tagRequired []string
 
 	required, err := ps.IsRequired()
@@ -1727,6 +1880,11 @@ func (parser *Parser) parseStructField(file *ast.File, field *ast.Field) (map[st
 
 	if required {
 		tagRequired = append(tagRequired, fieldNames...)
+	}
+
+	// Check if override marks this field as optional
+	if override != nil && override.IsOptional() {
+		tagRequired = nil
 	}
 
 	if formName := ps.FormName(); len(formName) > 0 {
