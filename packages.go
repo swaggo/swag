@@ -76,8 +76,8 @@ func (pkgDefs *PackagesDefinitions) CollectAstFile(fileSet *token.FileSet, packa
 		pkgDefs.packages = make(map[string]*PackageDefinitions)
 	}
 
-	// return without storing the file if we lack a packageDir
-	if packageDir == "" {
+	// return without storing the file if we lack an astFile or packageDir
+	if astFile == nil || packageDir == "" {
 		return nil
 	}
 
@@ -87,16 +87,22 @@ func (pkgDefs *PackagesDefinitions) CollectAstFile(fileSet *token.FileSet, packa
 	}
 
 	dependency, ok := pkgDefs.packages[packageDir]
-	if ok {
+	if ok && dependency != nil {
+		if dependency.Files == nil {
+			dependency.Files = make(map[string]*ast.File)
+		}
 		// return without storing the file if it already exists
-		_, exists := dependency.Files[path]
-		if exists {
+		if _, exists := dependency.Files[path]; exists {
 			return nil
 		}
 
 		dependency.Files[path] = astFile
 	} else {
-		pkgDefs.packages[packageDir] = NewPackageDefinitions(astFile.Name.Name, packageDir).AddFile(path, astFile)
+		pkgName := ""
+		if astFile.Name != nil {
+			pkgName = astFile.Name.Name
+		}
+		pkgDefs.packages[packageDir] = NewPackageDefinitions(pkgName, packageDir).AddFile(path, astFile)
 	}
 
 	pkgDefs.files[astFile] = &AstFileInfo{
@@ -573,8 +579,47 @@ func (pkgDefs *PackagesDefinitions) loadExternalPackage(importPath string) error
 	}
 
 	for _, info := range loaderProgram.AllPackages {
+		if info == nil || info.Pkg == nil {
+			continue
+		}
 		pkgPath := strings.TrimPrefix(info.Pkg.Path(), "vendor/")
 		for _, astFile := range info.Files {
+			if astFile == nil {
+				continue
+			}
+
+			var filePath string
+			if loaderProgram.Fset != nil {
+				if tokFile := loaderProgram.Fset.File(astFile.Pos()); tokFile != nil {
+					filePath = tokFile.Name()
+				}
+			}
+
+			if filePath != "" {
+				absPath, err := filepath.Abs(filePath)
+				if err != nil {
+					return err
+				}
+				if pkg, ok := pkgDefs.packages[pkgPath]; ok && pkg != nil {
+					if _, exists := pkg.Files[absPath]; exists {
+						continue
+					}
+				}
+				if err := pkgDefs.CollectAstFile(loaderProgram.Fset, pkgPath, absPath, astFile, ParseModels); err != nil {
+					return err
+				}
+			} else {
+				if pkgDefs.files == nil {
+					pkgDefs.files = make(map[*ast.File]*AstFileInfo)
+				}
+				pkgDefs.files[astFile] = &AstFileInfo{
+					FileSet:     loaderProgram.Fset,
+					File:        astFile,
+					PackagePath: pkgPath,
+					ParseFlag:   ParseModels,
+				}
+			}
+
 			pkgDefs.parseTypesFromFile(astFile, pkgPath, nil)
 		}
 	}
@@ -645,8 +690,10 @@ func (pkgDefs *PackagesDefinitions) findPackagePathFromImports(pkg string, file 
 		}
 	}
 
-	if len(pkg) == 0 || file.Name.Name == pkg {
-		matchedPkgPaths = append(matchedPkgPaths, pkgDefs.files[file].PackagePath)
+	if len(pkg) == 0 || (file.Name != nil && file.Name.Name == pkg) {
+		if fileInfo, ok := pkgDefs.files[file]; ok && fileInfo != nil {
+			matchedPkgPaths = append(matchedPkgPaths, fileInfo.PackagePath)
+		}
 	}
 
 	return
@@ -691,8 +738,7 @@ func (pkgDefs *PackagesDefinitions) FindTypeSpec(typeName string, file *ast.File
 	if len(parts) > 1 {
 		pkgPaths, externalPkgPaths := pkgDefs.findPackagePathFromImports(parts[0], file)
 		if len(externalPkgPaths) == 0 || pkgDefs.parseDependency == ParseNone {
-			typeDef, ok := pkgDefs.uniqueDefinitions[typeName]
-			if ok {
+			if typeDef, ok := pkgDefs.uniqueDefinitions[typeName]; ok && typeDef != nil {
 				return typeDef
 			}
 		}
@@ -700,14 +746,21 @@ func (pkgDefs *PackagesDefinitions) FindTypeSpec(typeName string, file *ast.File
 		return pkgDefs.parametrizeGenericType(file, typeDef, typeName)
 	}
 
-	typeDef, ok := pkgDefs.uniqueDefinitions[fullTypeName(file.Name.Name, typeName)]
-	if ok {
-		return typeDef
+	if file.Name != nil {
+		if typeDef, ok := pkgDefs.uniqueDefinitions[fullTypeName(file.Name.Name, typeName)]; ok && typeDef != nil {
+			return typeDef
+		}
 	}
 
 	name := parts[0]
-	typeDef, ok = pkgDefs.uniqueDefinitions[fullTypeName(file.Name.Name, name)]
-	if !ok {
+	var (
+		typeDef *TypeSpecDef
+		found   bool
+	)
+	if file.Name != nil {
+		typeDef, found = pkgDefs.uniqueDefinitions[fullTypeName(file.Name.Name, name)]
+	}
+	if !found || typeDef == nil {
 		pkgPaths, externalPkgPaths := pkgDefs.findPackagePathFromImports("", file)
 		typeDef = pkgDefs.findTypeSpecFromPackagePaths(pkgPaths, externalPkgPaths, name)
 	}
