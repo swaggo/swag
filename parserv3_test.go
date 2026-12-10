@@ -388,6 +388,10 @@ func TestParseSimpleApiV3(t *testing.T) {
 	response := path.Responses.Spec.Response["200"]
 	assert.Equal(t, "ok", response.Spec.Spec.Description)
 
+	// @Accept json on a GET without a body @Param must not add a requestBody
+	path = paths["/testapi/get-struct-array-by-string/{some_id}"].Spec.Spec.Get.Spec
+	assert.Nil(t, path.RequestBody)
+
 	path = paths["/FormData"].Spec.Spec.Post.Spec
 	assert.NotNil(t, path)
 	assert.NotNil(t, path.RequestBody)
@@ -686,4 +690,64 @@ func TestGetSchemaByRef(t *testing.T) {
 		require.NotNil(t, result)
 		assert.Equal(t, &spec.Schema{}, result)
 	})
+}
+
+func TestProcessRouterOperationV3AcceptOnlyRequestBody(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		comments []string
+		hasBody  bool
+	}{
+		{
+			name:     "GET with @Accept and no body param",
+			comments: []string{"@Accept json", "@Param q query string false \"query\"", "@Router /items [get]"},
+			hasBody:  false,
+		},
+		{
+			name:     "HEAD and DELETE with @Accept and no body param",
+			comments: []string{"@Accept json,xml", "@Router /items [head]", "@Router /items [delete]"},
+			hasBody:  false,
+		},
+		{
+			name:     "GET with @Accept and a body param",
+			comments: []string{"@Accept json", "@Param payload body string true \"payload\"", "@Router /items [get]"},
+			hasBody:  true,
+		},
+		{
+			name:     "POST with @Accept and no body param",
+			comments: []string{"@Accept json", "@Router /items [post]"},
+			hasBody:  true,
+		},
+		{
+			name:     "GET and POST sharing one operation",
+			comments: []string{"@Accept json", "@Router /items [get]", "@Router /items [post]"},
+			hasBody:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := New(GenerateOpenAPI3Doc(true))
+			o := NewOperationV3(p)
+			for _, comment := range tt.comments {
+				require.NoError(t, o.ParseComment("// "+comment, nil))
+			}
+
+			require.NoError(t, processRouterOperationV3(p, o))
+
+			pathItem := p.openAPI.Paths.Spec.Paths["/items"].Spec.Spec
+			for _, item := range []*spec.Extendable[spec.Operation]{pathItem.Get, pathItem.Head, pathItem.Delete, pathItem.Post} {
+				if item == nil {
+					continue
+				}
+				if tt.hasBody {
+					assert.NotNil(t, item.Spec.RequestBody)
+				} else {
+					assert.Nil(t, item.Spec.RequestBody)
+				}
+			}
+		})
+	}
 }
