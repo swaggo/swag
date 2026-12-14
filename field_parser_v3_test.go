@@ -64,6 +64,22 @@ func TestDefaultFieldParserV3(t *testing.T) {
 		assert.Equal(t, "csv", schema.Spec.Format)
 	})
 
+	t.Run("Deprecated tag", func(t *testing.T) {
+		t.Parallel()
+
+		schema := spec.NewSchemaSpec()
+		schema.Spec.Type = &spec.SingleOrArray[string]{STRING}
+		err := newTagBaseFieldParserV3(
+			&Parser{},
+			&ast.File{Name: &ast.Ident{Name: "test"}},
+			&ast.Field{Tag: &ast.BasicLit{
+				Value: `json:"test" deprecated:"true"`,
+			}},
+		).ComplementSchema(schema)
+		assert.NoError(t, err)
+		assert.True(t, schema.Spec.Deprecated)
+	})
+
 	t.Run("Required tag", func(t *testing.T) {
 		t.Parallel()
 
