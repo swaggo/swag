@@ -88,6 +88,20 @@ func TestDefaultFieldParser(t *testing.T) {
 		).ComplementSchema(&schema)
 		assert.NoError(t, err)
 		assert.Equal(t, true, schema.ExtraProps["deprecated"])
+
+		for _, value := range []string{"False", "FALSE", "0", "f"} {
+			schema = spec.Schema{}
+			schema.Type = []string{"string"}
+			err = newTagBaseFieldParser(
+				&Parser{},
+				&ast.Field{Tag: &ast.BasicLit{
+					Value: `json:"test" deprecated:"` + value + `"`,
+				}},
+			).ComplementSchema(&schema)
+			assert.NoError(t, err)
+			assert.NotContains(t, schema.ExtraProps, "deprecated")
+			assert.Equal(t, "", schema.Description)
+		}
 	})
 
 	t.Run("Required tag", func(t *testing.T) {
