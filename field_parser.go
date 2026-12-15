@@ -171,18 +171,18 @@ func (ps *tagBaseFieldParser) CustomSchema() (*spec.Schema, error) {
 	return nil, nil
 }
 
-// parseDeprecatedTag interprets the `deprecated` struct tag: "true" marks the
-// field deprecated, any other non-empty value (except "false") is treated as a
-// deprecation message that also marks the field deprecated.
+// parseDeprecatedTag interprets the `deprecated` struct tag: a boolean value
+// (as accepted by strconv.ParseBool, e.g. "true", "True", "1", "false",
+// "False", "0") marks the field deprecated accordingly; any other non-empty
+// value is treated as a deprecation message that also marks it deprecated.
 func parseDeprecatedTag(value string) (deprecated bool, message string) {
-	switch value {
-	case "", "false":
+	if value == "" {
 		return false, ""
-	case "true":
-		return true, ""
-	default:
-		return true, value
 	}
+	if parsed, err := strconv.ParseBool(value); err == nil {
+		return parsed, ""
+	}
+	return true, value
 }
 
 type structField struct {
@@ -425,10 +425,9 @@ func (ps *tagBaseFieldParser) complementSchema(schema *spec.Schema, types []stri
 	schema.ReadOnly = ps.tag.Get(readOnlyTag) == "true"
 
 	if deprecated, message := parseDeprecatedTag(ps.tag.Get(deprecatedTag)); deprecated {
-		if schema.ExtraProps == nil {
-			schema.ExtraProps = map[string]interface{}{}
+		schema.ExtraProps = map[string]interface{}{
+			"deprecated": true,
 		}
-		schema.ExtraProps["deprecated"] = true
 		if message != "" {
 			if schema.Description != "" {
 				schema.Description += "\n"
