@@ -288,6 +288,16 @@ func (ps *tagBaseFieldParserV3) complementSchema(schema *spec.Schema, types []st
 
 	schema.ReadOnly = ps.tag.Get(readOnlyTag) == "true"
 
+	if deprecated, message := parseDeprecatedTag(ps.tag.Get(deprecatedTag)); deprecated {
+		schema.Deprecated = true
+		if message != "" {
+			if schema.Description != "" {
+				schema.Description += "\n"
+			}
+			schema.Description += message
+		}
+	}
+
 	defaultTagValue := ps.tag.Get(defaultTag)
 	if defaultTagValue != "" {
 		value, err := defineType(field.schemaType, defaultTagValue)
