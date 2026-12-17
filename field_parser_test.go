@@ -738,3 +738,11 @@ func TestValidTags(t *testing.T) {
 		assert.Equal(t, "y", fieldnames[1])
 	})
 }
+
+func TestToLowerCamelCaseNonASCII(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "überName", toLowerCamelCase("ÜberName"))
+	assert.Equal(t, "ändeRung", toLowerCamelCase("ÄndeRung"))
+	assert.Equal(t, "userName", toLowerCamelCase("UserName"))
+}
