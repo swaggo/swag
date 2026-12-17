@@ -149,9 +149,8 @@ func toSnakeCase(in string) string {
 func toLowerCamelCase(in string) string {
 	var flag bool
 
-	out := make([]rune, len(in))
-
 	runes := []rune(in)
+	out := make([]rune, len(runes))
 	for i, curr := range runes {
 		if (i == 0 && unicode.IsUpper(curr)) || (flag && unicode.IsUpper(curr)) {
 			out[i] = unicode.ToLower(curr)
