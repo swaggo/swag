@@ -574,6 +574,8 @@ func processRouterOperationV3(p *Parser, o *OperationV3) error {
 		p.debug.Printf("warning: operation has no documented responses (missing @Success/@Failure/@Response)")
 	}
 
+	dropAcceptOnlyRequestBody(o)
+
 	for _, routeProperties := range o.RouterProperties {
 		var (
 			pathItem *spec.RefOrSpec[spec.Extendable[spec.PathItem]]
@@ -607,6 +609,31 @@ func processRouterOperationV3(p *Parser, o *OperationV3) error {
 	}
 
 	return nil
+}
+
+// dropAcceptOnlyRequestBody removes the placeholder request body seeded by @Accept
+// when every route of the operation is GET, HEAD or DELETE and no body or formData
+// @Param replaced any of the placeholder schemas.
+func dropAcceptOnlyRequestBody(o *OperationV3) {
+	if o.RequestBody == nil || o.RequestBody.Spec == nil || o.RequestBody.Spec.Spec == nil {
+		return
+	}
+
+	for _, route := range o.RouterProperties {
+		switch route.HTTPMethod {
+		case http.MethodGet, http.MethodHead, http.MethodDelete:
+		default:
+			return
+		}
+	}
+
+	for _, mediaType := range o.RequestBody.Spec.Spec.Content {
+		if mediaType == nil || mediaType.Spec == nil || !isDefaultAcceptSchema(mediaType.Spec.Schema) {
+			return
+		}
+	}
+
+	o.RequestBody = nil
 }
 
 func refRouteMethodOpV3(item *spec.PathItem, method string) **spec.Operation {
