@@ -919,3 +919,19 @@ func TestShouldSkipV3(t *testing.T) {
 		assert.True(t, parser(`swaggerignore:"true"`).ShouldSkip())
 	})
 }
+
+func TestTitleTagV3(t *testing.T) {
+	t.Parallel()
+
+	schema := spec.NewSchemaSpec()
+	schema.Spec.Type = &spec.SingleOrArray[string]{STRING}
+	err := newTagBaseFieldParserV3(
+		&Parser{},
+		&ast.File{Name: &ast.Ident{Name: "test"}},
+		&ast.Field{Tag: &ast.BasicLit{
+			Value: `json:"name" title:"Account Name"`,
+		}},
+	).ComplementSchema(schema)
+	assert.NoError(t, err)
+	assert.Equal(t, "Account Name", schema.Spec.Title)
+}

@@ -11,6 +11,7 @@ import (
 )
 
 type structFieldV3 struct {
+	title        string
 	schemaType   string
 	arrayType    string
 	formatType   string
@@ -156,6 +157,7 @@ func (ps *tagBaseFieldParserV3) complementSchema(schema *spec.Schema, types []st
 	}
 
 	field := &structFieldV3{
+		title:      ps.tag.Get(titleTag),
 		schemaType: types[0],
 		formatType: ps.tag.Get(formatTag),
 	}
@@ -313,6 +315,7 @@ func (ps *tagBaseFieldParserV3) complementSchema(schema *spec.Schema, types []st
 	if field.schemaType != ARRAY {
 		schema.Format = field.formatType
 	}
+	schema.Title = field.title
 
 	extensionsTagValue := ps.tag.Get(extensionsTag)
 	if extensionsTagValue != "" {
