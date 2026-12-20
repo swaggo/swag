@@ -558,6 +558,8 @@ func (p *Parser) ParseRouterAPIInfoV3(fileInfo *AstFileInfo) error {
 				return err
 			}
 
+			operation.dropDefaultRequestBody()
+
 			err = processRouterOperationV3(p, operation)
 			if err != nil {
 				return err
