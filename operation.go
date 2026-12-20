@@ -1084,7 +1084,15 @@ func (operation *Operation) ParseResponseHeaderComment(commentLine string, _ *as
 		return fmt.Errorf("can not parse response comment \"%s\"", commentLine)
 	}
 
-	header := newHeaderSpec(strings.Trim(matches[2], "{}"), strings.Trim(matches[4], "\""))
+	description, format := matches[4], ""
+	if i := strings.LastIndex(description, "\""); i > 0 {
+		if attr, err := findAttr(regexAttributes[formatTag], description[i+1:]); err == nil {
+			description, format = description[:i+1], attr
+		}
+	}
+
+	header := newHeaderSpec(strings.Trim(matches[2], "{}"), strings.Trim(description, "\""))
+	header.Format = format
 
 	headerKey := strings.TrimSpace(matches[3])
 

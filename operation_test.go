@@ -1005,6 +1005,36 @@ func TestParseResponseCommentWithHeader(t *testing.T) {
 	assert.Error(t, err, "ParseComment should not fail")
 }
 
+func TestParseResponseCommentWithHeaderFormat(t *testing.T) {
+	t.Parallel()
+
+	operation := NewOperation(nil)
+	err := operation.ParseComment(`@Success 200 "it's ok"`, nil)
+	assert.NoError(t, err, "ParseComment should not fail")
+
+	err = operation.ParseComment(`@Header 200 {integer} Content-Length "the content length" Format(int64)`, nil)
+	assert.NoError(t, err, "ParseComment should not fail")
+
+	b, err := json.MarshalIndent(operation, "", "    ")
+	assert.NoError(t, err)
+
+	expected := `{
+    "responses": {
+        "200": {
+            "description": "it's ok",
+            "headers": {
+                "Content-Length": {
+                    "type": "integer",
+                    "format": "int64",
+                    "description": "the content length"
+                }
+            }
+        }
+    }
+}`
+	assert.Equal(t, expected, string(b))
+}
+
 func TestParseResponseCommentWithHeaderForCodes(t *testing.T) {
 	t.Parallel()
 
