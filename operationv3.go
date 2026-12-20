@@ -683,6 +683,23 @@ func isDefaultAcceptSchema(schema *spec.RefOrSpec[spec.Schema]) bool {
 	return reflect.DeepEqual(base.Spec, schema.Spec)
 }
 
+// dropDefaultRequestBody removes a request body that only carries the placeholder
+// schemas created by ParseAcceptComment. A body parameter replaces the defaults with
+// a real schema (see appendParamToRequestBody), so when every media type still holds
+// a default schema the operation describes no actual request body and the generated
+// document is more accurate without it.
+func (o *OperationV3) dropDefaultRequestBody() {
+	if o.RequestBody == nil || o.RequestBody.Spec == nil || o.RequestBody.Spec.Spec.Content == nil {
+		return
+	}
+	for _, mediaType := range o.RequestBody.Spec.Spec.Content {
+		if mediaType == nil || mediaType.Spec.Schema == nil || !isDefaultAcceptSchema(mediaType.Spec.Schema) {
+			return
+		}
+	}
+	o.RequestBody = nil
+}
+
 func (o *OperationV3) parseParamAttribute(comment, objectType, schemaType string, param *spec.Parameter) error {
 	if param == nil {
 		return fmt.Errorf("cannot parse empty parameter for comment: %s", comment)
