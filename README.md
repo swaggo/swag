@@ -913,6 +913,20 @@ generate swagger doc as follows:
     }
 }
 ```
+### Mark a struct field as deprecated
+
+Use the `deprecated` tag to set `deprecated: true` on the generated property.
+A value other than `true`/`false` is treated as a deprecation message and
+appended to the field description.
+
+```go
+type Account struct {
+    ID    string `json:"id"`
+    Name  string `json:"name" deprecated:"true"`
+    Other string `json:"other" deprecated:"Please use 'Account.id' instead"`
+}
+```
+
 ### Rename model to display
 
 ```golang
