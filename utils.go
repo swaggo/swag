@@ -65,3 +65,25 @@ func AppendDescription(current, addition string) string {
 	}
 	return current + "\n" + addition
 }
+
+// closingQuote returns the index of the quote that closes the text opened by the quote at s[start],
+// or -1 if there is none. A quote inside the text is written as \". The text may also end in a
+// backslash, as in "C:\" default("a"), so an escaped quote closes it if no proper end follows.
+func closingQuote(s string, start int) int {
+	first := -1
+	for i := start + 1; i < len(s); i++ {
+		if s[i] != '"' {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		if s[i-1] != '\\' {
+			if i+1 == len(s) || s[i+1] == ' ' || s[i+1] == '\t' {
+				return i
+			}
+			break
+		}
+	}
+	return first
+}

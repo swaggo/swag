@@ -26,7 +26,6 @@ var specialTagForSplit = map[string]bool{
 }
 
 var skipChar = map[byte]byte{
-	'"': '"',
 	'(': ')',
 	'{': '}',
 	'[': ']',
@@ -155,10 +154,16 @@ func formatFuncDoc(fileSet *token.FileSet, commentList []*ast.Comment, edits *ed
 func splitComment2(attr, body string) string {
 	if specialTagForSplit[strings.ToLower(attr)] {
 		for i := 0; i < len(body); i++ {
-			if skipEnd, ok := skipChar[body[i]]; ok {
+			if body[i] == '"' {
+				end := closingQuote(body, i)
+				if end < 0 {
+					break
+				}
+				i = end
+			} else if skipEnd, ok := skipChar[body[i]]; ok {
 				skipStart, n := body[i], 1
 				for i++; i < len(body); i++ {
-					if skipStart != skipEnd && body[i] == skipStart {
+					if body[i] == skipStart {
 						n++
 					} else if body[i] == skipEnd {
 						n--

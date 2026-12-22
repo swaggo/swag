@@ -283,7 +283,10 @@ func (operation *Operation) ParseParamComment(commentLine string, astFile *ast.F
 
 	requiredText := strings.ToLower(matches[4])
 	required := requiredText == "true" || requiredText == requiredLabel
-	description := strings.Join(strings.Split(matches[5], "\\n"), "\n")
+
+	descriptionStart := paramPattern.FindStringSubmatchIndex(commentLine)[10]
+	description := commentLine[descriptionStart:closingQuote(commentLine, descriptionStart-1)]
+	description = strings.NewReplacer(`\n`, "\n", `\"`, `"`).Replace(description)
 
 	param := createParameter(paramType, description, name, objectType, refType, format, required, enums, operation.parser.collectionFormatInQuery)
 

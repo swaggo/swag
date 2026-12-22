@@ -272,6 +272,22 @@ func Test_splitComment2(t *testing.T) {
 			},
 			"\t@Param\tsome_id\tbody\tweb.Pet\ttrue\t\"Some ID\"",
 		},
+		{
+			"test_splitComment2_4",
+			args{
+				attr: "@param",
+				body: `   some_id      path   string  true  "The \"big  green\" ID" minlength(1)`,
+			},
+			"\tsome_id\tpath\tstring\ttrue\t\"The \\\"big  green\\\" ID\"\tminlength(1)",
+		},
+		{
+			"test_splitComment2_5",
+			args{
+				attr: "@param",
+				body: `   dir query string  true  "Like C:\" default("a  b") enums(a, b)`,
+			},
+			"\tdir\tquery\tstring\ttrue\t\"Like C:\\\"\tdefault(\"a  b\")\tenums(a, b)",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
