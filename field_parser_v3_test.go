@@ -903,3 +903,25 @@ func TestShouldSkipV3(t *testing.T) {
 		assert.True(t, parser(`swaggerignore:"true"`).ShouldSkip())
 	})
 }
+
+func TestComplementSchemaV3ArrayWithoutItems(t *testing.T) {
+	t.Parallel()
+
+	// A named slice type (e.g. pq.StringArray) with swaggertype:"array,string"
+	// can reach ComplementSchema as an array schema with no Items; this must
+	// not panic (issue #2249).
+		schema := spec.NewSchemaSpec()
+		schema.Spec.Type = &spec.SingleOrArray[string]{ARRAY}
+		err := newTagBaseFieldParserV3(
+			&Parser{},
+			&ast.File{Name: &ast.Ident{Name: "test"}},
+			&ast.Field{
+				Names: []*ast.Ident{{Name: "ValidStates"}},
+				Tag:   &ast.BasicLit{Value: `json:"valid_states" swaggertype:"array,string"`},
+			},
+		).ComplementSchema(schema)
+			assert.NoError(t, err)
+			if assert.NotNil(t, schema.Spec.Items) && assert.NotNil(t, schema.Spec.Items.Schema) {
+				assert.Equal(t, &spec.SingleOrArray[string]{STRING}, schema.Spec.Items.Schema.Spec.Type)
+		}
+}
