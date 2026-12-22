@@ -309,6 +309,20 @@ func (ps *tagBaseFieldParserV3) complementSchema(schema *spec.Schema, types []st
 		schema.Extensions = setExtensionParam(extensionsTagValue)
 	}
 
+	if field.schemaType == ARRAY && schema.Items == nil {
+		// An array schema can arrive without Items (e.g. a named slice type
+		// such as pq.StringArray carrying swaggertype:"array,string").
+		// Build the items schema from the swaggertype element type instead
+		// of dereferencing a nil Items below.
+			items := spec.NewSchemaSpec()
+				if parts := strings.Split(ps.tag.Get(swaggerTypeTag), ","); len(parts) > 1 {
+						if built, err := BuildCustomSchemaV3(parts[1:]); err == nil && built != nil {
+							items = built
+						}
+				}
+				schema.Items = spec.NewBoolOrSchema(false, items)
+	}
+	
 	varNamesTag := ps.tag.Get("x-enum-varnames")
 	if varNamesTag != "" {
 		varNames := strings.Split(varNamesTag, ",")
