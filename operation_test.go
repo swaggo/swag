@@ -1451,6 +1451,24 @@ func TestParseParamCommentPathWithParamTag(t *testing.T) {
 	assert.Equal(t, expected, string(b))
 }
 
+func TestParseParamCommentEscapedQuotes(t *testing.T) {
+	t.Parallel()
+
+	for comment, want := range map[string]string{
+		`@Param q query string true "a \"quoted phrase\" here"`:              `a "quoted phrase" here`,
+		`@Param q query string true "\"exact\"" default("a b") minlength(1)`: `"exact"`,
+		`@Param q query string true "one\ntwo \"three\""`:                    "one\ntwo \"three\"",
+		`@Param q query string true "ends with a backslash \" maxlength(9)`:  `ends with a backslash \`,
+		`@Param q query string true "dir C:\" default("a b") example("c")`:   `dir C:\`,
+		`@Param q query string true "no space after"default("a")`:            `no space after`,
+	} {
+		operation := NewOperation(nil)
+		assert.NoError(t, operation.ParseComment(comment, nil))
+		assert.Len(t, operation.Parameters, 1)
+		assert.Equal(t, want, operation.Parameters[0].Description)
+	}
+}
+
 func TestParseParamCommentByID(t *testing.T) {
 	t.Parallel()
 
