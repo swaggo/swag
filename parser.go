@@ -143,6 +143,13 @@ type Parser struct {
 	// structStack stores full names of the structures that were already parsed or are being parsed now
 	structStack []*TypeSpecDef
 
+	// expandingStructs stores the structures from structStack that are being parsed once more to get their
+	// fields, with the length of structStack when that started
+	expandingStructs map[*TypeSpecDef]int
+
+	// expandedStructs stores the results of that second parsing
+	expandedStructs map[*TypeSpecDef]spec.Schema
+
 	// markdownFileDir holds the path to the folder, where markdown files are stored
 	markdownFileDir string
 
@@ -250,6 +257,8 @@ func New(options ...func(*Parser)) *Parser {
 		debug:              log.New(os.Stdout, "", log.LstdFlags),
 		parsedSchemas:      make(map[*TypeSpecDef]*Schema),
 		outputSchemas:      make(map[*TypeSpecDef]*Schema),
+		expandingStructs:   make(map[*TypeSpecDef]int),
+		expandedStructs:    make(map[*TypeSpecDef]spec.Schema),
 		excludes:           make(map[string]struct{}),
 		tags:               make(map[string]struct{}),
 		fieldParserFactory: newTagBaseFieldParser,
@@ -1315,8 +1324,16 @@ func (parser *Parser) getTypeSchema(typeName string, file *ast.File, ref bool) (
 
 		schema, err = parser.ParseDefinition(typeSpecDef)
 		if err != nil {
-			if err == ErrRecursiveParseStruct && ref {
-				return parser.getRefTypeSchema(typeSpecDef, schema), nil
+			if err == ErrRecursiveParseStruct {
+				if ref {
+					return parser.getRefTypeSchema(typeSpecDef, schema), nil
+				}
+				// the caller needs the fields, a reference is not enough
+				expanded, err := parser.expandRecursiveStruct(typeSpecDef)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", typeName, err)
+				}
+				return expanded, nil
 			}
 			return nil, fmt.Errorf("%s: %w", typeName, err)
 		}
@@ -1349,6 +1366,38 @@ func (parser *Parser) getRefTypeSchema(typeSpecDef *TypeSpecDef, schema *Schema)
 	refSchema := RefSchema(schema.Name)
 
 	return refSchema
+}
+
+// expandRecursiveStruct parses a struct that is still being parsed once more, to get its fields.
+// This ends because a named type is added to structStack only once. If the same struct is reached
+// again before structStack has grown, it contains itself and has no finite list of fields.
+func (parser *Parser) expandRecursiveStruct(typeSpecDef *TypeSpecDef) (*spec.Schema, error) {
+	if expanded, ok := parser.expandedStructs[typeSpecDef]; ok {
+		return &expanded, nil
+	}
+
+	if depth, ok := parser.expandingStructs[typeSpecDef]; ok && depth == len(parser.structStack) {
+		return nil, ErrRecursiveParseStruct
+	}
+
+	parser.expandingStructs[typeSpecDef] = len(parser.structStack)
+	defer delete(parser.expandingStructs, typeSpecDef)
+
+	schema, err := parser.parseTypeExpr(typeSpecDef.File, typeSpecDef.TypeSpec.Type, false)
+	if err != nil {
+		return nil, err
+	}
+
+	if schema.Description == "" {
+		err = parser.fillDefinitionDescription(schema, typeSpecDef.File, typeSpecDef)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	parser.expandedStructs[typeSpecDef] = *schema
+
+	return schema, nil
 }
 
 func (parser *Parser) isInStructStack(typeSpecDef *TypeSpecDef) bool {
