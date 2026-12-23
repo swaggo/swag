@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	goparser "go/parser"
 	"go/token"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/go-openapi/spec"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const defaultParseDepth = 100
@@ -4661,4 +4664,241 @@ type LinkedNode struct {
 		assert.NotContains(t, name, "api.TreeNode")
 		assert.NotContains(t, name, "api.LinkedNode")
 	}
+}
+
+// recursiveEmbeddedTypes has two structs that share an embedded struct, which in turn
+// points back to one of them.
+const recursiveEmbeddedTypes = `
+type BaseModel struct {
+	ID        int   ` + "`json:\"id\" binding:\"required\"`" + `
+	CreatedBy *User ` + "`json:\"created_by\"`" + `
+}
+
+type User struct {
+	BaseModel
+	Name string ` + "`json:\"name\"`" + `
+}
+
+type Post struct {
+	BaseModel
+	Title string ` + "`json:\"title\"`" + `
+}
+`
+
+func parseDefinitions(t *testing.T, src string) (spec.Definitions, error) {
+	t.Helper()
+
+	p := New(SetDebugger(log.New(io.Discard, "", 0)))
+	require.NoError(t, p.packages.ParseFile("api", "api/api.go", "package api\n"+src, ParseAll))
+
+	_, err := p.packages.ParseTypes()
+	require.NoError(t, err)
+
+	err = p.packages.RangeFiles(p.ParseRouterAPIInfo)
+
+	return p.swagger.Definitions, err
+}
+
+func TestParser_RecursiveEmbeddedStruct(t *testing.T) {
+	t.Parallel()
+
+	const (
+		user = `"api.User": {
+			"type": "object",
+			"required": ["id"],
+			"properties": {
+				"id": {"type": "integer"},
+				"created_by": {"$ref": "#/definitions/api.User"},
+				"name": {"type": "string"}
+			}
+		}`
+		post = `"api.Post": {
+			"type": "object",
+			"required": ["id"],
+			"properties": {
+				"id": {"type": "integer"},
+				"created_by": {"$ref": "#/definitions/api.User"},
+				"title": {"type": "string"}
+			}
+		}`
+		base = `"api.BaseModel": {
+			"type": "object",
+			"required": ["id"],
+			"properties": {
+				"id": {"type": "integer"},
+				"created_by": {"$ref": "#/definitions/api.User"}
+			}
+		}`
+	)
+
+	tests := []struct {
+		name     string
+		comments string
+		expected string
+	}{
+		{"user before post", "// @Success 200 {object} User\n// @Success 201 {object} Post", user + "," + post},
+		{"post before user", "// @Success 200 {object} Post\n// @Success 201 {object} User", user + "," + post},
+		{"post only", "// @Success 200 {object} Post", user + "," + post},
+		{"body parameter", `// @Param post body Post true "post"`, user + "," + post},
+		{"embedded struct itself", "// @Success 200 {object} BaseModel", user + "," + base},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			definitions, err := parseDefinitions(t, recursiveEmbeddedTypes+tt.comments+"\n// @Router /api [post]\nfunc API() {}\n")
+			require.NoError(t, err)
+
+			actual, err := json.Marshal(definitions)
+			require.NoError(t, err)
+			assert.JSONEq(t, "{"+tt.expected+"}", string(actual))
+		})
+	}
+}
+
+func TestParser_RecursiveEmbeddedStructNested(t *testing.T) {
+	t.Parallel()
+
+	// Base is still being expanded for First when Second, which embeds it too, is reached.
+	// First also needs the fields of Base twice.
+	definitions, err := parseDefinitions(t, `
+type Base struct {
+	First  *First
+	Second []Second
+}
+
+type First struct {
+	Base
+	A struct {
+		Base
+	}
+}
+
+type Second struct {
+	*Base
+	B int
+}
+
+type Root struct {
+	Base
+	C int
+}
+
+// @Success 200 {object} Root
+// @Router /api [get]
+func API() {}
+`)
+	require.NoError(t, err)
+	require.Len(t, definitions, 3)
+
+	inner := definitions["api.First"].Properties["a"]
+	assert.Contains(t, inner.Properties, "first")
+	assert.Contains(t, inner.Properties, "second")
+
+	for name, own := range map[string]string{"api.Root": "c", "api.First": "a", "api.Second": "b"} {
+		properties := definitions[name].Properties
+		require.Len(t, properties, 3, name)
+		assert.Contains(t, properties, own, name)
+
+		first := properties["first"]
+		assert.Equal(t, "#/definitions/api.First", first.Ref.String(), name)
+
+		second := properties["second"]
+		require.NotNil(t, second.Items, name)
+		assert.Equal(t, "#/definitions/api.Second", second.Items.Schema.Ref.String(), name)
+	}
+}
+
+func TestParser_RecursiveDefinedType(t *testing.T) {
+	t.Parallel()
+
+	definitions, err := parseDefinitions(t, `
+// @Description a node
+type Node struct {
+	Next *Other
+}
+
+type Other Node
+
+// @Success 200 {object} Node
+// @Router /api [get]
+func API() {}
+`)
+	require.NoError(t, err)
+	require.Len(t, definitions, 2)
+	assert.Equal(t, definitions["api.Node"], definitions["api.Other"])
+	assert.Equal(t, "a node", definitions["api.Other"].Description)
+}
+
+func TestParser_StructEmbeddingItself(t *testing.T) {
+	t.Parallel()
+
+	for name, types := range map[string]string{
+		"directly": "type A struct {\n\t*A\n\tN int\n}",
+		"through another struct": "type A struct {\n\t*B\n\tN int\n}\n" +
+			"type B struct {\n\t*A\n\tM int\n}",
+	} {
+		types := types
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseDefinitions(t, types+"\n// @Success 200 {object} A\n// @Router /api [get]\nfunc API() {}\n")
+			assert.ErrorContains(t, err, ErrRecursiveParseStruct.Error())
+		})
+	}
+}
+
+func TestParser_RecursiveEmbeddedStructManyPaths(t *testing.T) {
+	t.Parallel()
+
+	// Each struct embeds the next two, so the number of paths to the last one doubles
+	// every two steps. The last one points back to a struct that embeds the first one.
+	const count = 60
+
+	var src strings.Builder
+	for i := 0; i < count-2; i++ {
+		fmt.Fprintf(&src, "type L%d struct {\n\tL%d\n\tL%d\n\tV%d int\n}\n", i, i+1, i+2, i)
+	}
+	fmt.Fprintf(&src, "type L%d struct {\n\tL%d\n}\n", count-2, count-1)
+	fmt.Fprintf(&src, "type L%d struct {\n\tBack *Back\n}\n", count-1)
+	src.WriteString("type Back struct {\n\tL0\n}\n")
+	src.WriteString("// @Success 200 {object} L0\n// @Router /api [get]\nfunc API() {}\n")
+
+	definitions, err := parseDefinitions(t, src.String())
+	require.NoError(t, err)
+	require.Len(t, definitions, 2)
+	assert.Len(t, definitions["api.L0"].Properties, count-1)
+	assert.Equal(t, definitions["api.L0"].Properties, definitions["api.Back"].Properties)
+}
+
+func TestParser_EmbeddedFuncTypeUsedAgain(t *testing.T) {
+	t.Parallel()
+
+	definitions, err := parseDefinitions(t, `
+type Callback func()
+
+type Root struct {
+	Callback
+	A struct {
+		Callback
+		N int
+	}
+	B struct {
+		Callback
+		N int
+	}
+}
+
+// @Success 200 {object} Root
+// @Router /api [get]
+func API() {}
+`)
+	require.NoError(t, err)
+
+	properties := definitions["api.Root"].Properties
+	require.Len(t, properties, 2)
+	assert.Len(t, properties["a"].Properties, 1)
+	assert.Len(t, properties["b"].Properties, 1)
 }
