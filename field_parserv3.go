@@ -3,6 +3,7 @@ package swag
 import (
 	"fmt"
 	"go/ast"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -14,9 +15,9 @@ type structFieldV3 struct {
 	schemaType   string
 	arrayType    string
 	formatType   string
-	maximum      *int
-	minimum      *int
-	multipleOf   *int
+	maximum      *float64
+	minimum      *float64
+	multipleOf   *float64
 	maxLength    *int
 	minLength    *int
 	maxItems     *int
@@ -50,7 +51,7 @@ func (sf *structFieldV3) setOneOf(valValue string) {
 }
 
 func (sf *structFieldV3) setMin(valValue string) {
-	value, err := strconv.Atoi(valValue)
+	value, err := strconv.ParseFloat(valValue, 64)
 	if err != nil {
 		return
 	}
@@ -59,14 +60,16 @@ func (sf *structFieldV3) setMin(valValue string) {
 	case INTEGER, NUMBER:
 		sf.minimum = &value
 	case STRING:
-		sf.minLength = &value
+		intValue := int(value)
+		sf.minLength = &intValue
 	case ARRAY:
-		sf.minItems = &value
+		intValue := int(value)
+		sf.minItems = &intValue
 	}
 }
 
 func (sf *structFieldV3) setMax(valValue string) {
-	value, err := strconv.Atoi(valValue)
+	value, err := strconv.ParseFloat(valValue, 64)
 	if err != nil {
 		return
 	}
@@ -75,10 +78,39 @@ func (sf *structFieldV3) setMax(valValue string) {
 	case INTEGER, NUMBER:
 		sf.maximum = &value
 	case STRING:
-		sf.maxLength = &value
+		intValue := int(value)
+		sf.maxLength = &intValue
 	case ARRAY:
-		sf.maxItems = &value
+		intValue := int(value)
+		sf.maxItems = &intValue
 	}
+}
+
+// setNumericValueV3 stores a minimum/maximum/multipleOf value on a schema.
+// The spec.Schema fields for these keywords are *int, so integral values use
+// them as before, while fractional values (e.g. maximum:"0.1") are carried in
+// Extensions, which the schema marshaler merges into the JSON/YAML output
+// under the same keyword.
+func setNumericValueV3(schema *spec.Schema, name string, value *float64, target **int) {
+	if value == nil {
+		*target = nil
+		delete(schema.Extensions, name)
+		return
+	}
+
+	if *value == math.Trunc(*value) {
+		if intValue := int(*value); float64(intValue) == *value {
+			*target = &intValue
+			delete(schema.Extensions, name)
+			return
+		}
+	}
+
+	*target = nil
+	if schema.Extensions == nil {
+		schema.Extensions = make(map[string]interface{})
+	}
+	schema.Extensions[name] = *value
 }
 
 type tagBaseFieldParserV3 struct {
@@ -185,7 +217,7 @@ func (ps *tagBaseFieldParserV3) complementSchema(schema *spec.Schema, types []st
 	}
 
 	if IsNumericType(field.schemaType) || IsNumericType(field.arrayType) {
-		maximum, err := getIntTagV3(ps.tag, maximumTag)
+		maximum, err := getFloatTag(ps.tag, maximumTag)
 		if err != nil {
 			return err
 		}
@@ -194,7 +226,7 @@ func (ps *tagBaseFieldParserV3) complementSchema(schema *spec.Schema, types []st
 			field.maximum = maximum
 		}
 
-		minimum, err := getIntTagV3(ps.tag, minimumTag)
+		minimum, err := getFloatTag(ps.tag, minimumTag)
 		if err != nil {
 			return err
 		}
@@ -203,7 +235,7 @@ func (ps *tagBaseFieldParserV3) complementSchema(schema *spec.Schema, types []st
 			field.minimum = minimum
 		}
 
-		multipleOf, err := getIntTagV3(ps.tag, multipleOfTag)
+		multipleOf, err := getFloatTag(ps.tag, multipleOfTag)
 		if err != nil {
 			return err
 		}
@@ -382,9 +414,9 @@ func (ps *tagBaseFieldParserV3) complementSchema(schema *spec.Schema, types []st
 		elemSchema.Format = field.formatType
 	}
 
-	elemSchema.Maximum = field.maximum
-	elemSchema.Minimum = field.minimum
-	elemSchema.MultipleOf = field.multipleOf
+	setNumericValueV3(elemSchema, maximumTag, field.maximum, &elemSchema.Maximum)
+	setNumericValueV3(elemSchema, minimumTag, field.minimum, &elemSchema.Minimum)
+	setNumericValueV3(elemSchema, multipleOfTag, field.multipleOf, &elemSchema.MultipleOf)
 	elemSchema.MaxLength = field.maxLength
 	elemSchema.MinLength = field.minLength
 	if shouldApplyFieldEnumConstraint(field.enums, elemRefSchema) {

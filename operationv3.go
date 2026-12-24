@@ -862,16 +862,16 @@ func setEnumParamV3(param *spec.Schema, attr, objectType, schemaType string) err
 func setNumberParamV3(param *spec.Schema, name, schemaType, attr, commentLine string) error {
 	switch schemaType {
 	case INTEGER, NUMBER:
-		n, err := strconv.Atoi(attr)
+		n, err := strconv.ParseFloat(attr, 64)
 		if err != nil {
 			return fmt.Errorf("maximum is allow only a number. comment=%s got=%s", commentLine, attr)
 		}
 
 		switch name {
 		case minimumTag:
-			param.Minimum = &n
+			setNumericValueV3(param, minimumTag, &n, &param.Minimum)
 		case maximumTag:
-			param.Maximum = &n
+			setNumericValueV3(param, maximumTag, &n, &param.Maximum)
 		}
 
 		return nil
