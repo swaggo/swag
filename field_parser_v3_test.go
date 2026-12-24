@@ -1,6 +1,7 @@
 package swag
 
 import (
+	"encoding/json"
 	"go/ast"
 	"testing"
 
@@ -502,6 +503,47 @@ func TestDefaultFieldParserV3(t *testing.T) {
 			}},
 		).ComplementSchema(schema)
 		assert.Error(t, err)
+	})
+
+	t.Run("Fractional numeric value", func(t *testing.T) {
+		t.Parallel()
+
+		// https://github.com/swaggo/swag/issues/2153
+		schema := spec.NewSchemaSpec()
+		schema.Spec.Type = &spec.SingleOrArray[string]{NUMBER}
+		err := newTagBaseFieldParserV3(
+			&Parser{},
+			&ast.File{Name: &ast.Ident{Name: "test"}},
+			&ast.Field{Tag: &ast.BasicLit{
+				Value: `json:"factor" validate:"required" minimum:"0" maximum:"0.1" multipleOf:"0.01" example:"0.04"`,
+			}},
+		).ComplementSchema(schema)
+		assert.NoError(t, err)
+		min := int(0)
+		assert.Equal(t, &min, schema.Spec.Minimum)
+		assert.Nil(t, schema.Spec.Maximum)
+		assert.Equal(t, 0.1, schema.Spec.Extensions[maximumTag])
+		assert.Nil(t, schema.Spec.MultipleOf)
+		assert.Equal(t, 0.01, schema.Spec.Extensions[multipleOfTag])
+
+		out, err := json.Marshal(schema.Spec)
+		assert.NoError(t, err)
+		assert.Contains(t, string(out), `"minimum":0`)
+		assert.Contains(t, string(out), `"maximum":0.1`)
+		assert.Contains(t, string(out), `"multipleOf":0.01`)
+
+		schema = spec.NewSchemaSpec()
+		schema.Spec.Type = &spec.SingleOrArray[string]{NUMBER}
+		err = newTagBaseFieldParserV3(
+			&Parser{},
+			&ast.File{Name: &ast.Ident{Name: "test"}},
+			&ast.Field{Tag: &ast.BasicLit{
+				Value: `json:"factor" validate:"required,gte=0,lte=0.1"`,
+			}},
+		).ComplementSchema(schema)
+		assert.NoError(t, err)
+		assert.Equal(t, &min, schema.Spec.Minimum)
+		assert.Equal(t, 0.1, schema.Spec.Extensions[maximumTag])
 	})
 
 	t.Run("String value", func(t *testing.T) {
