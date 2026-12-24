@@ -1771,6 +1771,32 @@ func TestParseParamCommentByMaximumV3(t *testing.T) {
 	assert.Error(t, operation.ParseComment(comment, nil))
 }
 
+func TestParseParamCommentByFractionalMinimumMaximumV3(t *testing.T) {
+	t.Parallel()
+
+	// https://github.com/swaggo/swag/issues/2153
+	comment := `@Param factor query number true "Factor" Minimum(0) Maximum(0.1)`
+	operation := NewOperationV3(New())
+
+	err := operation.ParseComment(comment, nil)
+	assert.NoError(t, err)
+
+	parameters := operation.Operation.Parameters
+	assert.NotNil(t, parameters)
+
+	parameterSpec := parameters[0].Spec.Spec
+	assert.NotNil(t, parameterSpec)
+	assert.Equal(t, &typeNumber, parameterSpec.Schema.Spec.Type)
+	assert.Equal(t, 0, *parameterSpec.Schema.Spec.Minimum)
+	assert.Nil(t, parameterSpec.Schema.Spec.Maximum)
+	assert.Equal(t, 0.1, parameterSpec.Schema.Spec.Extensions[maximumTag])
+
+	out, err := json.Marshal(parameterSpec.Schema.Spec)
+	assert.NoError(t, err)
+	assert.Contains(t, string(out), `"minimum":0`)
+	assert.Contains(t, string(out), `"maximum":0.1`)
+}
+
 func TestParseParamCommentByDefaultV3(t *testing.T) {
 	t.Parallel()
 
