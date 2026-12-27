@@ -91,9 +91,9 @@ func (pkgDefs *PackagesDefinitions) collectAstFile(fileSet *token.FileSet, packa
 func (pkgDefs *PackagesDefinitions) RangeFiles(handle func(info *AstFileInfo) error) error {
 	sortedFiles := make([]*AstFileInfo, 0, len(pkgDefs.files))
 	for _, info := range pkgDefs.files {
-		// ignore package path prefix with 'vendor' or $GOROOT,
-		// because the router info of api will not be included these files.
-		if strings.HasPrefix(info.PackagePath, "vendor") || (runtime.GOROOT() != "" && strings.HasPrefix(info.Path, runtime.GOROOT()+string(filepath.Separator))) {
+		// Skip vendored packages and files under GOROOT when collecting routes.
+		first, _, _ := strings.Cut(info.PackagePath, "/")
+		if first == "vendor" || (runtime.GOROOT() != "" && strings.HasPrefix(info.Path, runtime.GOROOT()+string(filepath.Separator))) {
 			continue
 		}
 		sortedFiles = append(sortedFiles, info)

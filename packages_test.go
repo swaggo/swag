@@ -210,6 +210,20 @@ func TestPackage_rangeFiles(t *testing.T) {
 			PackagePath: "api",
 		},
 		{
+			Name: &ast.Ident{Name: "routes.go"},
+		}: {
+			File:        &ast.File{Name: &ast.Ident{Name: "routes.go"}},
+			Path:        "vendor-service/routes.go",
+			PackagePath: "vendor-service",
+		},
+		{
+			Name: &ast.Ident{Name: "vendor.go"},
+		}: {
+			File:        &ast.File{Name: &ast.Ident{Name: "vendor.go"}},
+			Path:        "vendor/vendor.go",
+			PackagePath: "vendor",
+		},
+		{
 			Name: &ast.Ident{Name: "foo.go"},
 		}: {
 			File:        &ast.File{Name: &ast.Ident{Name: "foo.go"}},
@@ -231,7 +245,7 @@ func TestPackage_rangeFiles(t *testing.T) {
 		return nil
 	}
 	assert.NoError(t, pd.RangeFiles(processor))
-	assert.Equal(t, []string{"testdata/simple/api/api.go", "testdata/simple/main.go"}, sorted)
+	assert.Equal(t, []string{"testdata/simple/api/api.go", "testdata/simple/main.go", "vendor-service/routes.go"}, sorted)
 
 	assert.Error(t, pd.RangeFiles(func(fileInfo *AstFileInfo) error {
 		return ErrFuncTypeField
