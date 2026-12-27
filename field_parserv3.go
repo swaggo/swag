@@ -286,6 +286,7 @@ func (ps *tagBaseFieldParserV3) complementSchema(schema *spec.Schema, types []st
 		schema.Description = strings.TrimSpace(ps.field.Comment.Text())
 	}
 
+	schema.Title = ps.tag.Get(titleTag)
 	schema.ReadOnly = ps.tag.Get(readOnlyTag) == "true"
 
 	if deprecated, message := parseDeprecatedTag(ps.tag.Get(deprecatedTag)); deprecated {
