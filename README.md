@@ -482,6 +482,30 @@ Besides that, `swag` also accepts aliases for some MIME Types as follows:
 - body
 - formData
 
+### Nested query parameters
+
+For a struct passed to `@Param` in the query, Swag joins nested field names with dots.
+For example, the following annotation documents `page.size` and `page.tag`.
+
+```go
+type Page struct {
+    Limit int      `form:"size"`
+    Tags  []string `query:"tag" collectionFormat:"multi"`
+}
+
+type Search struct {
+    Pagination Page `query:"page"`
+}
+
+// @Param filters query Search false "Search options"
+```
+
+At each level, `query` takes precedence over `form`, then the schema field name.
+Use `query:"-"` to omit a subtree. A nested parameter is required only when each
+field along its path is required. A directly declared parameter such as
+`query:"page.size"` takes precedence over a generated name in the same struct.
+Recursive references stop at the first repeated type on each path.
+
 ## Data Type
 
 - string (string)

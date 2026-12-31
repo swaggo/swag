@@ -70,6 +70,34 @@
                         "type": "integer",
                         "name": "rows",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "name": "search.value",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "name": "search.value2",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "name": "search.value3",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "name": "search.value4.subValue1",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "name": "search.value4.subValue2",
+                        "in": "query"
                     }
                 ],
                 "responses": {
