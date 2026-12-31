@@ -306,41 +306,12 @@ func (operation *Operation) ParseParamComment(commentLine string, astFile *ast.F
 				return nil
 			}
 
-			items := schema.Properties.ToOrderedSchemaItems()
-
-			for _, item := range items {
-				name, prop := item.Name, &item.Schema
-				if len(prop.Type) == 0 {
-					prop = operation.parser.getUnderlyingSchema(prop)
-					if len(prop.Type) == 0 {
-						continue
-					}
-				}
-
-				// load overridden type specific name from extensions if exists
-				// query params check "query" extension first, then fall back to "formData"
-				if paramType == "query" {
-					if nameVal, ok := item.Schema.Extensions.GetString(queryTag); ok {
-						name = nameVal
-						if name == "-" {
-							continue
-						}
-					} else if nameVal, ok := item.Schema.Extensions.GetString("formData"); ok {
-						name = nameVal
-						if name == "-" {
-							continue
-						}
-					}
-				} else if nameVal, ok := item.Schema.Extensions.GetString(paramType); ok {
-					name = nameVal
-					if name == "-" {
-						continue
-					}
-				}
+			for _, field := range operation.parameterFields(schema, paramType, refType, astFile) {
+				name, prop := field.name, field.schema
 
 				switch {
 				case prop.Type[0] == ARRAY:
-					if prop.Items.Schema == nil {
+					if prop.Items == nil || prop.Items.Schema == nil {
 						continue
 					}
 					itemSchema := prop.Items.Schema
@@ -360,10 +331,10 @@ func (operation *Operation) ParseParamComment(commentLine string, astFile *ast.F
 					if cfv, ok := prop.Extensions.GetString(collectionFormatTag); ok {
 						collectionFormat = cfv
 					}
-					param = createParameter(paramType, prop.Description, name, prop.Type[0], itemSchema.Type[0], format, findInSlice(schema.Required, item.Name), itemSchema.Enum, collectionFormat)
+					param = createParameter(paramType, prop.Description, name, prop.Type[0], itemSchema.Type[0], format, field.required, itemSchema.Enum, collectionFormat)
 
 				case IsSimplePrimitiveType(prop.Type[0]):
-					param = createParameter(paramType, prop.Description, name, PRIMITIVE, prop.Type[0], format, findInSlice(schema.Required, item.Name), nil, operation.parser.collectionFormatInQuery)
+					param = createParameter(paramType, prop.Description, name, PRIMITIVE, prop.Type[0], format, field.required, nil, operation.parser.collectionFormatInQuery)
 				default:
 					operation.parser.debug.Printf("skip field [%s] in %s is not supported type for %s", name, refType, paramType)
 					continue
@@ -415,6 +386,102 @@ func (operation *Operation) ParseParamComment(commentLine string, astFile *ast.F
 	operation.Operation.Parameters = append(operation.Operation.Parameters, param)
 
 	return nil
+}
+
+type parameterField struct {
+	name     string
+	schema   *spec.Schema
+	required bool
+}
+
+func parameterFieldName(item *spec.OrderSchemaItem, location string) string {
+	if name, ok := item.Extensions.GetString(location); ok {
+		return name
+	}
+	if location == queryTag {
+		if name, ok := item.Extensions.GetString("formData"); ok {
+			return name
+		}
+	}
+	return item.Name
+}
+
+func (operation *Operation) parameterFieldSchema(field *spec.Schema) (*spec.Schema, string) {
+	if len(field.Type) > 0 {
+		return field, ""
+	}
+	// A description on a named struct wraps its reference in allOf.
+	// Use the definition directly to retain its required list and identity.
+	if len(field.AllOf) == 1 && IsRefSchema(&field.AllOf[0]) {
+		ref := &field.AllOf[0]
+		if def := operation.parser.getUnderlyingSchema(ref); def != nil && len(def.Properties) > 0 {
+			return def, ref.Ref.String()
+		}
+	}
+	return operation.parser.getUnderlyingSchema(field), field.Ref.String()
+}
+
+// parameterFields expands nested query structs into dotted names. Other
+// parameter locations keep their existing single level of fields.
+func (operation *Operation) parameterFields(schema *spec.Schema, location, refType string, file *ast.File) []parameterField {
+	type position struct {
+		index, prefixLen int
+	}
+	active := make(map[string]bool)
+	positions := make(map[string]position)
+	if location == queryTag {
+		if root := operation.parser.packages.FindTypeSpec(refType, file); root != nil {
+			active[RefSchema(root.SchemaName).Ref.String()] = true
+		}
+	}
+
+	fields := make([]parameterField, 0, len(schema.Properties))
+	var visit func(*spec.Schema, string, bool)
+	visit = func(parent *spec.Schema, prefix string, required bool) {
+		items := parent.Properties.ToOrderedSchemaItems()
+		for i := range items {
+			item := &items[i]
+			name := parameterFieldName(item, location)
+			if name == "-" {
+				continue
+			}
+			name = prefix + name
+			prop, ref := operation.parameterFieldSchema(&item.Schema)
+			if prop == nil || len(prop.Type) == 0 {
+				continue
+			}
+
+			fieldRequired := required && findInSlice(parent.Required, item.Name)
+			if location == queryTag && prop.Type[0] == OBJECT && len(prop.Properties) > 0 {
+				// Only the current path is recursive. Siblings can reuse a type.
+				if ref != "" {
+					if active[ref] {
+						continue
+					}
+					active[ref] = true
+				}
+				visit(prop, name+".", fieldRequired)
+				delete(active, ref)
+				continue
+			}
+			field := parameterField{name, prop, fieldRequired}
+			if location == queryTag && strings.Contains(name, ".") {
+				// The shorter generated prefix belongs to the more explicit
+				// field, regardless of which declaration comes first.
+				if prev, exists := positions[name]; exists {
+					if len(prefix) < prev.prefixLen {
+						fields[prev.index] = field
+						positions[name] = position{prev.index, len(prefix)}
+					}
+					continue
+				}
+				positions[name] = position{len(fields), len(prefix)}
+			}
+			fields = append(fields, field)
+		}
+	}
+	visit(schema, "", true)
+	return fields
 }
 
 const (

@@ -1368,6 +1368,36 @@ func TestParseParamCommentQueryArrayFormat(t *testing.T) {
 	assert.Equal(t, expected, string(b))
 }
 
+func TestParseParamCommentRecursiveQuery(t *testing.T) {
+	t.Parallel()
+
+	parser := New()
+	err := parser.packages.ParseFile("test", "/test/tree.go", `package test
+type Search struct {
+	Path struct {
+		Start *Node
+		End *Node
+	}
+	Parent *Search
+}
+type Node struct {
+	ID string
+	Next *Node
+	Search *Search
+}`, ParseAll)
+	assert.NoError(t, err)
+	_, err = parser.packages.ParseTypes()
+	assert.NoError(t, err)
+
+	op := NewOperation(parser)
+	assert.NoError(t, op.ParseComment(`@Param q query test.Search false "Search"`, nil))
+	var names []string
+	for _, param := range op.Parameters {
+		names = append(names, param.Name)
+	}
+	assert.Equal(t, []string{"path.end.id", "path.start.id"}, names)
+}
+
 // Test ParseParamComment Query Params
 func TestParseParamCommentQueryArrayFormatWithStructTag(t *testing.T) {
 	parser := New()
@@ -2305,6 +2335,49 @@ func TestParseParamStructCodeExample(t *testing.T) {
 	max := float64(10)
 	maxLen := int64(10)
 	min := float64(0)
+
+	t.Run("nested query fields", func(t *testing.T) {
+		op := NewOperation(parser)
+		assert.NoError(t, op.ParseComment(`@Param q query structs.Search false "Search"`, ast))
+		var names []string
+		for _, param := range op.Parameters {
+			names = append(names, param.Name)
+			assert.Equal(t, "query", param.In)
+			switch param.Name {
+			case "page.size", "more.size":
+				assert.Equal(t, "integer", param.Type)
+				assert.Equal(t, param.Name == "page.size", param.Required)
+				one := float64(1)
+				assert.Equal(t, &one, param.Minimum)
+			case "page.tag", "more.tag":
+				assert.Equal(t, "array", param.Type)
+				if assert.NotNil(t, param.Items) {
+					assert.Equal(t, "string", param.Items.Type)
+				}
+				assert.Equal(t, "multi", param.CollectionFormat)
+			}
+		}
+		assert.ElementsMatch(t, []string{"page.size", "page.tag", "more.size", "more.tag", "term"}, names)
+
+		for _, location := range []string{"header", "path", "formData"} {
+			op := NewOperation(parser)
+			assert.NoError(t, op.ParseComment(`@Param q `+location+` structs.Search false "Search"`, ast))
+			if assert.Len(t, op.Parameters, 1) {
+				assert.Equal(t, "term", op.Parameters[0].Name)
+			}
+		}
+	})
+
+	t.Run("explicit dotted names take precedence", func(t *testing.T) {
+		op := NewOperation(parser)
+		assert.NoError(t, op.ParseComment(`@Param q query structs.NestedQuery false "Search"`, ast))
+		assert.Len(t, op.Parameters, 2)
+		types := make(map[string]string)
+		for _, param := range op.Parameters {
+			types[param.Name] = param.Type
+		}
+		assert.Equal(t, map[string]string{"filters.page.size": "string", "filters.page.tag": "boolean"}, types)
+	})
 
 	// query and form behave the same
 	for _, param := range []string{"query", "formData"} {

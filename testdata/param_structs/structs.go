@@ -18,3 +18,27 @@ type PathModel struct {
 	Identifier int    `uri:"id" binding:"required"`
 	Name       string `validate:"max=10"`
 }
+
+type Page struct {
+	Limit  int      `query:"size" form:"count" binding:"required" minimum:"1"`
+	Tags   []string `form:"tag" collectionFormat:"multi"`
+	Hidden string   `query:"-"`
+}
+
+type Search struct {
+	// Pagination settings.
+	First  *Page `query:"page" form:"paging" binding:"required"`
+	Second Page  `json:"more"`
+	Skip   Page  `query:"-"`
+	Term   string
+}
+
+type ExplicitQuery struct {
+	First string `query:"page.size"`
+	Page  Page
+	Tag   bool `query:"page.tag"`
+}
+
+type NestedQuery struct {
+	Filters ExplicitQuery
+}
