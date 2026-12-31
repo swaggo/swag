@@ -82,8 +82,14 @@ func EvaluateEscapedString(text string) string {
 	result := make([]byte, 0, len(text))
 	for i := 0; i < len(text); i++ {
 		if text[i] == '\\' {
+			if i+1 >= len(text) {
+				break
+			}
 			i++
 			if text[i] == 'u' {
+				if i+5 > len(text) {
+					break
+				}
 				i++
 				char, err := strconv.ParseInt(text[i:i+4], 16, 32)
 				if err == nil {
