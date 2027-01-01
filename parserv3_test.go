@@ -687,3 +687,13 @@ func TestGetSchemaByRef(t *testing.T) {
 		assert.Equal(t, &spec.Schema{}, result)
 	})
 }
+
+func TestParserExternalDocsOmittedWhenUnsetV3(t *testing.T) {
+	p := New()
+
+	assert.Nil(t, p.openAPI.ExternalDocs)
+
+	b, err := json.Marshal(p.openAPI)
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "externalDocs")
+}
