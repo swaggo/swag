@@ -687,3 +687,27 @@ func TestGetSchemaByRef(t *testing.T) {
 		assert.Equal(t, &spec.Schema{}, result)
 	})
 }
+
+func TestParseStructV3FormTagDoesNotLeakIntoSchema(t *testing.T) {
+	p := New()
+
+	fields := &ast.FieldList{List: []*ast.Field{
+		{
+			Names: []*ast.Ident{{Name: "Status"}},
+			Type:  &ast.Ident{Name: "string"},
+			Tag:   &ast.BasicLit{Value: "`json:\"status\" binding:\"omitempty,oneof=a b c\" form:\"status\"`"},
+		},
+	}}
+
+	schema, err := p.parseStructV3(nil, fields)
+	require.NoError(t, err)
+
+	status, ok := schema.Spec.Properties["status"]
+	require.True(t, ok)
+	_, leaked := status.Spec.Extensions["form"]
+	assert.False(t, leaked, "form struct tag must not leak into the schema")
+
+	b, err := json.Marshal(schema)
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), `"form":`)
+}
