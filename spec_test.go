@@ -1,9 +1,11 @@
 package swag
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSpec_InstanceName(t *testing.T) {
@@ -185,4 +187,95 @@ func TestSpec_ReadDoc(t *testing.T) {
 			assert.Equal(t, tt.want, doc.ReadDoc())
 		})
 	}
+}
+
+func TestSpec_ReadDocDoesNotMutateDescription(t *testing.T) {
+	t.Run("escaped description template", func(t *testing.T) {
+		doc := Spec{
+			Description:     "line 1\nline 2\t\"quoted\"",
+			SwaggerTemplate: `{"description":"{{escape .Description}}"}`,
+		}
+
+		want := `{"description":"line 1\nline 2\t\"quoted\""}`
+		assert.Equal(t, want, doc.ReadDoc())
+		assert.Equal(t, "line 1\nline 2\t\"quoted\"", doc.Description)
+		assert.Equal(t, want, doc.ReadDoc())
+		assert.Equal(t, "line 1\nline 2\t\"quoted\"", doc.Description)
+	})
+
+	t.Run("raw description template", func(t *testing.T) {
+		doc := Spec{
+			Description:     "first\nsecond",
+			SwaggerTemplate: `{"description":"{{.Description}}"}`,
+		}
+
+		want := `{"description":"first\nsecond"}`
+		assert.Equal(t, want, doc.ReadDoc())
+		assert.Equal(t, "first\nsecond", doc.Description)
+	})
+}
+
+func TestSpec_ReadDocConcurrent(t *testing.T) {
+	const (
+		instanceName = "test_concurrent_readdoc"
+		goroutines   = 16
+		iterations   = 50
+	)
+
+	doc := &Spec{
+		Version:          "1.0",
+		Host:             "localhost:8080",
+		BasePath:         "/api",
+		Schemes:          []string{"https"},
+		Title:            "Concurrent API",
+		Description:      "line 1\nline 2",
+		InfoInstanceName: instanceName,
+		SwaggerTemplate:  `{"schemes":{{marshal .Schemes}},"title":"{{.Title}}","description":"{{escape .Description}}","version":"{{.Version}}"}`,
+	}
+
+	Register(instanceName, doc)
+	t.Cleanup(func() {
+		swaggerMu.Lock()
+		delete(swags, instanceName)
+		swaggerMu.Unlock()
+	})
+
+	want := `{"schemes":["https"],"title":"Concurrent API","description":"line 1\nline 2","version":"1.0"}`
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, goroutines*iterations)
+	mismatches := make(chan string, goroutines*iterations)
+
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := 0; j < iterations; j++ {
+				got, err := ReadDoc(instanceName)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if got != want {
+					mismatches <- got
+					return
+				}
+			}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+	close(mismatches)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	for got := range mismatches {
+		assert.Equal(t, want, got)
+	}
+	assert.Equal(t, "line 1\nline 2", doc.Description)
 }

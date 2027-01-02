@@ -23,7 +23,8 @@ type Spec struct {
 
 // ReadDoc parses SwaggerTemplate into swagger document.
 func (i *Spec) ReadDoc() string {
-	i.Description = strings.ReplaceAll(i.Description, "\n", "\\n")
+	specCopy := *i
+	specCopy.Description = strings.ReplaceAll(specCopy.Description, "\n", "\\n")
 
 	tpl := template.New("swagger_info").Funcs(template.FuncMap{
 		"marshal": func(v any) string {
@@ -51,7 +52,7 @@ func (i *Spec) ReadDoc() string {
 	}
 
 	var doc bytes.Buffer
-	if err = parsed.Execute(&doc, i); err != nil {
+	if err = parsed.Execute(&doc, &specCopy); err != nil {
 		return i.SwaggerTemplate
 	}
 
